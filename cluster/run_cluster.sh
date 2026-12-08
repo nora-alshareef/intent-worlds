@@ -4,6 +4,7 @@
 #   bash cluster/run_cluster.sh setup     copy the patch and .env, prepare every node (about 20-30 min, all nodes together)
 #   bash cluster/run_cluster.sh check     the last lines of each node's setup log
 #   bash cluster/run_cluster.sh run TAG   start the worlds, one per node (more per node if there are fewer nodes than worlds)
+#   bash cluster/run_cluster.sh env FILE      put a key file on every node as its .env (start the next run after this)
 #   bash cluster/run_cluster.sh agent FILE    put another agent.py on every node ("agent baseline" restores the repo's)
 #   bash cluster/run_cluster.sh status    which nodes are still running
 #   bash cluster/run_cluster.sh collect TAG   bring the results home and add them to results/results.jsonl
@@ -53,6 +54,13 @@ run)
     ) &
   done
   wait ;;
+env)                              # put a key file on every node as its .env, e.g. "env .env.haiku"
+  F=${2:?give the key file, such as .env.haiku}
+  [ -f "$F" ] || { echo "no $F here"; exit 1; }
+  for n in "${NODES[@]}"; do
+    ( $SCP "$F" "$n":/mydata/intent-worlds/.env && $SCP "$F" "$n":cluster-in/.env &&
+        echo "$n: .env replaced by $F (model: $(grep '^INTENT_MODEL=' "$F" | cut -d= -f2))" || echo "$n: COULD NOT COPY" ) &
+  done; wait ;;
 agent)                            # put another agent.py on every node; "agent baseline" puts the repo's own back
   F=${2:?give the agent file, or the word baseline}
   for n in "${NODES[@]}"; do
