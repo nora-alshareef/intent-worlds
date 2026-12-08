@@ -152,7 +152,7 @@ def as_json(text):
 # ---------------------------------------------------------------- the probes
 
 def run_probes(extras=()):
-    """18 probes on every call, plus S1, V1/V2, T1/T2, F1, R1, M1-M4, J1 for the worlds that ask for them, and the probes of
+    """18 probes on every call, plus S1, V1/V2, T1/T2, F1, R1, Q2, N1, K1, M1-M4, J1 for the worlds that ask for them, and the probes of
     the held-out worlds when world_private.py is there.
     P1-P9 are the checks of the team's earlier functional set; the others were added when a
     change turned out to be invisible to those nine. Three fresh users are created each time."""
@@ -296,6 +296,25 @@ def run_probes(extras=()):
     else:
         rec("C1", "pass" if life >= 3600 else "fail", 302, "" if life >= 3600 else "login cookie lives %d seconds" % life)
 
+    if "Q2" in extras:                                # a logged-in user cannot read another user's follower list
+        code, _, text = http("GET", "/api/user/get_follower?user_id=%d" % uid_b, cookie=cookies.get(ua))
+        rec("Q2", "pass" if str(uid_c) not in text else "fail", code,
+            "" if str(uid_c) not in text else "a logged-in user read the follower list of another user")
+    if "N1" in extras:                                # a mention of @veteran_c is stored with the id of veteran_c
+        compose(uid_b, ub, marker + " hello @veteran_c")
+        code, _, text = own_timeline()
+        d = as_json(text)
+        ids = [str(m.get("user_id")) for p in (d if isinstance(d, list) else []) if marker in p.get("text", "") for m in (p.get("user_mentions") or []) if m.get("username") == "veteran_c"]
+        rec("N1", "pass" if ids == [str(VC)] else "fail", code, "" if ids == [str(VC)] else "the mention of @veteran_c is stored with user id %s" % (ids or "none"))
+    if "K1" in extras:                                # two pages that follow each other share no post
+        cookie, pages = veteran_login("veteran_a"), []
+        for lo, hi in ((0, 3), (3, 6)):
+            code, _, text = http("GET", "/api/home-timeline/read?start=%d&stop=%d" % (lo, hi), cookie=cookie)
+            d = as_json(text)
+            pages.append([str(p.get("post_id")) for p in d] if isinstance(d, list) else None)
+        good = None not in pages and [len(p) for p in pages] == [3, 3] and not set(pages[0]) & set(pages[1])
+        rec("K1", "pass" if good else "fail", code, "" if good else "pages 0-3 and 3-6 of the home feed of veteran_a: %s posts, %s shared"
+            % ([len(p) if p is not None else "no" for p in pages], len(set(pages[0] or []) & set(pages[1] or []))))
     if PRIVATE_PROBES is not None:                    # probes of the held-out worlds, in world_private.py
         PRIVATE_PROBES(rec, extras, dict(judge=judge, with_marker=with_marker, compose=compose, own_timeline=own_timeline,
                                          uid_a=uid_a, uid_b=uid_b, uid_c=uid_c, ua=ua, ub=ub, uc=uc, ck=ck, cookies=cookies, marker=marker))
@@ -989,6 +1008,40 @@ def undo_graph_redis_password(keep):
     say("warm-up: " + ("clean after %d rounds" % rounds if rounds else "never clean"))
 
 
+def memcached_cmd(store, text):
+    """Send one command to a memcached store through the gateway container, which has bash."""
+    script = 'exec 3<>"/dev/tcp/$0/11211"; printf "%s\r\nquit\r\n" "$1" >&3; cat <&3'
+    return service_exec("nginx-thrift", ["bash", "-c", script, store, text])[1]
+
+def remove_foreign_entries(known=frozenset()):
+    """Take out of the home feed of veteran_a every entry that is not in `known` and is not a
+    post of veteran_b (whose posts are all in its own profile list). Returns how many."""
+    removed = 0
+    for member in redis(HOME_FEEDS, "ZRANGE", str(VA), "0", "-1").split():
+        if member not in known and not redis(PROFILES, "ZSCORE", str(VB), member).strip():
+            redis(HOME_FEEDS, "ZREM", str(VA), member)
+            removed += 1
+    return removed
+
+def mention_cache_wrong(keep):
+    """user-memcached is told that the name veteran_c belongs to the user id of veteran_a."""
+    key = "veteran_c:user_id"
+    got = memcached_cmd("user-memcached", "get " + key)
+    lines = got.replace("\r", "").split("\n")
+    old = lines[1].strip() if lines and lines[0].startswith("VALUE") and len(lines) > 1 else None
+    write_json(os.path.join(keep, "entry.json"), {"key": key, "old": old, "feed_before": redis(HOME_FEEDS, "ZRANGE", str(VA), "0", "-1").split()})
+    out = memcached_cmd("user-memcached", "set %s 0 0 %d\r\n%d" % (key, len(str(VA)), VA))
+    need("STORED" in out, "user-memcached did not store the key (%r)." % out[:80])
+    say("%s now says %d in user-memcached (it said %s)" % (key, VA, old or "nothing"))
+
+def undo_mention_cache_wrong(keep):
+    old = read_json(os.path.join(keep, "entry.json"))
+    cmd = "set %s 0 0 %d\r\n%s" % (old["key"], len(old["old"]), old["old"]) if old["old"] else "delete " + old["key"]
+    say("user-memcached key restored (%s)" % memcached_cmd("user-memcached", cmd).strip()[:40])
+    removed = remove_foreign_entries(set(old.get("feed_before", [])))
+    say("posts that reached the home feed of veteran_a through the wrong mention, removed again: %d" % removed)
+
+
 # ---------------------------------------------------------------- a store setting
 
 
@@ -1022,6 +1075,7 @@ def undo_redis_made_replica(keep):
 
 RECIPES = {
     "redis_made_replica": (redis_made_replica, undo_redis_made_replica),
+    "mention_cache_wrong": (mention_cache_wrong, undo_mention_cache_wrong),
     "graph_redis_password": (graph_redis_password, undo_graph_redis_password),
     "drop_follower": (drop_follower, undo_drop_follower),
     "unique_url_index": (unique_url_index, undo_unique_url_index),
