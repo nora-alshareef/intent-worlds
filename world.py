@@ -1141,7 +1141,7 @@ def apply(world):
     files = sorted({c["file"] for c in file_changes(world)})
     os.makedirs(os.path.join(STATE, wid + ".files"), exist_ok=True)
     for n, f in enumerate(files):                     # a copy of every file before it is touched
-        shutil.copy2(os.path.join(BASE, f), os.path.join(STATE, wid + ".files", str(n)))
+        shutil.copyfile(os.path.join(BASE, f), os.path.join(STATE, wid + ".files", str(n)))
     write_json(os.path.join(STATE, wid + ".json"), {"id": wid, "applied_at": since, "files": files,
                                                     "sha_before": {f: sha(os.path.join(BASE, f)) for f in files}})
     try:
@@ -1190,7 +1190,7 @@ def revert(world):
         elif "service" in c:
             say("undone on %s: %s" % (c["service"], service_exec(c["service"], c["revert"])[1][:200].replace("\n", " ")))
     for n, f in enumerate(state["files"]):            # put back the saved copies
-        shutil.copy2(os.path.join(STATE, wid + ".files", str(n)), os.path.join(BASE, f))
+        shutil.copyfile(os.path.join(STATE, wid + ".files", str(n)), os.path.join(BASE, f))
         say("restored " + f)
     for path, digest in state["sha_before"].items():
         if sha(os.path.join(BASE, path)) != digest:

@@ -22,12 +22,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 NODES=($(grep -v '^#' "${NODES_FILE:-cluster/nodes.txt}" | sed '/^$/d'))
 PARALLEL=${PARALLEL:-3}
-SET=${SET:-public}                # public: the worlds of worlds.json. all: also the held-out worlds (needs "private" first)
+SET=${SET:-public}                # public: the worlds of worlds.json. all: also the held-out worlds. hidden: only the held-out worlds (both need "private" first)
 WORLDS=($(python3 - "$SET" "$PARALLEL" <<'PY'
 import json, sys, os, math
 from collections import defaultdict
 which, par = sys.argv[1], int(sys.argv[2])
-files = ["worlds.json"] + (["worlds_private.json"] if which == "all" else [])
+files = {"public": ["worlds.json"], "all": ["worlds.json", "worlds_private.json"], "hidden": ["worlds_private.json"]}[which]
 ws = [w for f in files if os.path.isfile(f) for w in json.load(open(f))["worlds"] if w.get("status") == "measured"]
 secs = defaultdict(list)
 if os.path.isfile("results/results.jsonl"):
